@@ -83,6 +83,8 @@
     .thread-label { font-size: 12px; color: var(--paper-dim); margin: 0 0 8px; }
     .flag { color: var(--danger); font-size: 12px; margin-bottom: 8px; }
     .reply-label { font-size: 11px; letter-spacing: .25em; color: var(--gold-soft); margin: 6px 0; display: block; }
+    .reply-count { letter-spacing: .05em; color: var(--paper-dim); }
+    .reply-label + textarea { min-height: 140px; }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
     .state { text-align: center; color: var(--paper-dim); padding: 30px 0; letter-spacing: .1em; }
     [hidden] { display: none !important; }
@@ -120,6 +122,7 @@
 <script>
 (function () {
   const API = '/api/guestbook';
+  const MAX_REPLY = 2000;   // 与 api/guestbook.js 里的 MAX_REPLY 保持一致
   let password = '';
   let status = 'pending';
   let nextOffset = null;
@@ -169,7 +172,12 @@
     const replyLabel = el('label', 'reply-label', '站主回复（留空则不显示）');
     const replyBox = el('textarea');
     replyBox.value = m.reply || '';
-    replyBox.maxLength = 1000;
+    replyBox.maxLength = MAX_REPLY;
+    const count = el('span', 'reply-count');
+    const showCount = () => { count.textContent = ' ' + replyBox.value.length + '/' + MAX_REPLY; };
+    replyBox.addEventListener('input', showCount);
+    showCount();
+    replyLabel.append(count);
     card.append(replyLabel, replyBox);
 
     const actions = el('div', 'actions');

@@ -224,15 +224,6 @@
       opacity: .8;
     }
     .note-act:hover { opacity: 1; color: var(--paper); }
-    .note-tag {
-      margin-left: 10px;
-      padding: 1px 6px;
-      border: 1px solid rgba(201,162,74,.35);
-      color: var(--paper-dim);
-      font-size: 11px;
-      letter-spacing: .08em;
-      white-space: nowrap;
-    }
     .note-to { margin-left: 8px; color: var(--paper-dim); font-size: 12px; letter-spacing: .06em; }
     .thread {
       margin-top: 6px;
@@ -291,7 +282,7 @@
         <input id="gbName" name="name" type="text" maxlength="24" placeholder="可留空，默认为「匿名访客」" autocomplete="nickname">
       </div>
       <div class="field">
-        <label for="gbMessage"><span>MESSAGE · 留言</span><span class="count" id="msgCount">0/1000</span></label>
+        <label for="gbMessage"><span>MESSAGE · 留言</span><span class="count" id="msgCount">0/2000</span></label>
         <textarea id="gbMessage" name="message" placeholder="想说点什么呢……" required></textarea>
       </div>
       <div class="hp" aria-hidden="true">
@@ -316,7 +307,7 @@
 <script>
 (function () {
   const API = '/api/guestbook';
-  const MAX_MESSAGE = 1000;
+  const MAX_MESSAGE = 2000;
   const form = document.getElementById('gbForm');
   const nameEl = document.getElementById('gbName');
   const msgEl = document.getElementById('gbMessage');
@@ -330,14 +321,8 @@
   // 记住访客署名（只存在本机浏览器）
   try { nameEl.value = localStorage.getItem('gb-name') || ''; } catch (e) {}
 
-  // 本人提交、还在等审核的留言（只存在本机浏览器，别人看不到）
-  let mine = [];
-  try { mine = JSON.parse(localStorage.getItem('gb-mine') || '[]'); } catch (e) {}
-  if (!Array.isArray(mine)) mine = [];
-  function saveMine() {
-    mine = mine.slice(-50);
-    try { localStorage.setItem('gb-mine', JSON.stringify(mine)); } catch (e) {}
-  }
+  // 清掉上一版存在访客浏览器里的「待审核留言」记录
+  try { localStorage.removeItem('gb-mine'); } catch (e) {}
 
   function showCount(countEl, value) {
     countEl.textContent = value.length + '/' + MAX_MESSAGE;
@@ -365,13 +350,12 @@
   }
 
   // 单条留言的内容；主留言和串内回复共用
-  function fillNote(box, m, pending) {
+  function fillNote(box, m) {
     box.dataset.id = m.id;
     const meta = el('div', 'note-meta');
     const who = el('span');
     who.append(el('span', 'note-name', m.name));
     if (m.replyTo && m.replyTo !== m.name) who.append(el('span', 'note-to', '回复 ' + m.replyTo));
-    if (pending) who.append(el('span', 'note-tag', '待审核 · 仅自己可见'));
     meta.append(who, el('span', 'note-date', fmtDate(m.createdAt)));
     box.append(meta, el('p', 'note-body', m.message));
     if (m.reply) {
@@ -379,52 +363,27 @@
       r.append(el('span', 'who', 'KÖNIGIN 回复'), el('p', 'note-body', m.reply));
       box.append(r);
     }
-    const act = el('button', 'note-act', pending ? '接着写' : '回复');
+    const act = el('button', 'note-act', '回复');
     act.type = 'button';
-    act.addEventListener('click', () => openReply(act, m, pending));
+    act.addEventListener('click', () => openReply(act, m));
     box.append(act);
     return box;
   }
 
-  function renderReply(m, pending) {
-    return fillNote(el('div', 'thread-note'), m, pending);
+  function renderReply(m) {
+    return fillNote(el('div', 'thread-note'), m);
   }
 
-  function renderNote(m, pending) {
-    const card = fillNote(el('article', 'note-card'), m, pending);
+  function renderNote(m) {
+    const card = fillNote(el('article', 'note-card'), m);
     const thread = el('div', 'thread');
-    (m.replies || []).forEach(r => thread.append(renderReply(r, false)));
+    (m.replies || []).forEach(r => thread.append(renderReply(r)));
     card.append(thread);
     return card;
   }
 
   function findNote(id) {
     return list.querySelector('[data-id="' + CSS.escape(id) + '"]');
-  }
-
-  // 把本人待审核的留言放回列表里对应的位置
-  function placeMine(m) {
-    if (findNote(m.id)) return;
-    if (m.parentId) {
-      const root = findNote(m.parentId);
-      if (root) root.querySelector('.thread').append(renderReply(m, true));
-    } else {
-      const empty = list.querySelector('.list-state');
-      if (empty) empty.remove();
-      list.prepend(renderNote(m, true));
-    }
-  }
-
-  // 问一下服务器：已公开或已删除的，就不再当作「待审核」显示
-  async function syncMine() {
-    if (!mine.length) return;
-    try {
-      const res = await fetch(API + '?check=' + mine.map(m => encodeURIComponent(m.id)).join(','));
-      if (!res.ok) return;
-      const { statuses } = await res.json();
-      mine = mine.filter(m => statuses[m.id] === 'pending');
-      saveMine();
-    } catch (e) {}
   }
 
   function setState(text) {
@@ -435,7 +394,6 @@
   async function load(append) {
     moreBtn.disabled = true;
     try {
-      if (!append) await syncMine();
       const res = await fetch(API + '?offset=' + (append ? nextOffset : 0));
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.items) throw new Error(data.error || '留言暂时取不到，请稍后再来。');
@@ -443,9 +401,8 @@
       if (!append && !data.items.length) {
         setState('还没有人留言，来做第一个吧。');
       } else {
-        data.items.forEach(m => { if (!findNote(m.id)) list.append(renderNote(m, false)); });
+        data.items.forEach(m => { if (!findNote(m.id)) list.append(renderNote(m)); });
       }
-      mine.forEach(placeMine);
       nextOffset = data.nextOffset;
       moreWrap.hidden = data.nextOffset == null;
     } catch (err) {
@@ -464,7 +421,7 @@
     const message = o.msg.value.trim();
     if (message.length < 2) { o.msg.focus(); return fail('留言内容太短啦'); }
     if (message.length > MAX_MESSAGE) {
-      return fail('超出了 ' + (message.length - MAX_MESSAGE) + ' 字。先把后面的剪下来，发出这一段，再点「接着写」贴上剩下的。');
+      return fail('超出了 ' + (message.length - MAX_MESSAGE) + ' 字，可以分成几条发。');
     }
     o.btn.disabled = true;
     try {
@@ -481,7 +438,6 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || '提交失败，请稍后再试');
       try { localStorage.setItem('gb-name', o.name.value.trim()); } catch (e) {}
-      if (data.item && data.status === 'pending') { mine.push(data.item); saveMine(); }
       return data;
     } catch (err) {
       return fail(err.message === 'Failed to fetch' ? '网络好像断了，请稍后再试' : err.message);
@@ -499,23 +455,22 @@
     if (data.status === 'approved' && data.item) {
       const empty = list.querySelector('.list-state');
       if (empty) empty.remove();
-      list.prepend(renderNote(data.item, false));
-      msgBox.textContent = '留言已送达，谢谢你来坐坐。没写完的话，在下面点「回复」续上。';
+      list.prepend(renderNote(data.item));
+      msgBox.textContent = '留言已送达，谢谢你来坐坐。';
     } else {
-      if (data.item) placeMine(data.item);
-      msgBox.textContent = '留言已送达，站主看过后就会公开。没写完的话，在下面点「接着写」续上。';
+      msgBox.textContent = '留言已送达，站主看过后就会出现在这里。';
     }
     msgBox.classList.add('ok');
   });
 
-  // ---------- 回复 / 接着写 ----------
+  // ---------- 回复 ----------
   let replyForm = null;
   function closeReply() {
     if (replyForm) replyForm.remove();
     replyForm = null;
   }
 
-  function openReply(anchor, m, pending) {
+  function openReply(anchor, m) {
     const again = replyForm && replyForm.dataset.target === m.id;
     if (replyForm && !again && replyForm.querySelector('textarea').value.trim()
         && !confirm('另一条回复还没发出，要放弃它吗？')) return;
@@ -534,17 +489,17 @@
     name.id = 'gbReplyName';
     name.maxLength = 24;
     name.placeholder = '可留空，默认为「匿名访客」';
-    name.value = pending ? (m.name === '匿名访客' ? '' : m.name) : nameEl.value;
+    name.value = nameEl.value;
     nameLabel.htmlFor = name.id;
     nameField.append(nameLabel, name);
 
     const msgField = el('div', 'field');
     const msgLabel = el('label');
     const count = el('span', 'count');
-    msgLabel.append(el('span', '', pending ? 'CONTINUE · 接着写' : 'REPLY · 回复 ' + m.name), count);
+    msgLabel.append(el('span', '', 'REPLY · 回复 ' + m.name), count);
     const msg = el('textarea');
     msg.id = 'gbReplyMessage';
-    msg.placeholder = pending ? '接着上面的继续……' : '想说点什么呢……';
+    msg.placeholder = '想说点什么呢……';
     msgLabel.htmlFor = msg.id;
     msg.addEventListener('input', () => showCount(count, msg.value));
     showCount(count, '');
@@ -571,9 +526,15 @@
       const thread = anchor.closest('.note-card').querySelector('.thread');
       if (replyForm === f) closeReply();
       if (data.item) {
-        const note = renderReply(data.item, data.status !== 'approved');
+        const note = renderReply(data.item);
         thread.append(note);
         note.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      } else {
+        // 待审核：表单收起后，在原处留一句提示
+        const done = el('p', 'form-msg ok', '回复已送达，站主看过后就会出现在这里。');
+        done.setAttribute('role', 'status');
+        anchor.after(done);
+        setTimeout(() => done.remove(), 6000);
       }
     });
 

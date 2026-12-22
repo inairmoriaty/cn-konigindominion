@@ -11,7 +11,6 @@
 //
 // 接口：
 //   GET  /api/guestbook                    公开：已通过的留言（每条带 replies 回复串）
-//   GET  /api/guestbook?check=id1,id2      公开：只返回这些留言的状态（访客页面用来更新自己待审核的留言）
 //   POST /api/guestbook                    公开：提交留言 { name, message, parentId?, website(蜜罐) }
 //   GET  /api/guestbook?status=pending     管理：带请求头 x-admin-password
 //   POST /api/guestbook  { action, id, reply }   管理：approve / hide / delete / reply
@@ -21,12 +20,11 @@
 export const config = { runtime: 'edge' };
 
 const MAX_NAME = 24;
-const MAX_MESSAGE = 1000;
-const MAX_REPLY = 1000;
+const MAX_MESSAGE = 2000;
+const MAX_REPLY = 2000;        // 站主回复；改这里时，guestbook-admin.html 里的 MAX_REPLY 也要一起改
 const PAGE_SIZE = 50;
 const RATE_LIMIT = 10;         // 每个 IP ……
-const RATE_WINDOW_SEC = 600;   // …… 每 10 分钟最多 10 条（长评会分段连发）
-const MAX_CHECK = 50;
+const RATE_WINDOW_SEC = 600;   // …… 每 10 分钟最多 10 条
 
 const KEY_MSG = id => `gb:msg:${id}`;
 const KEY_APPROVED = 'gb:approved';              // 已公开的主留言
@@ -144,15 +142,8 @@ async function notifyOwner(m, root) {
 }
 
 // ---------- 处理 ----------
-async function handleCheck(param) {
-  const ids = param.split(',').filter(Boolean).slice(0, MAX_CHECK);
-  const found = new Map((await loadMessages(ids)).map(m => [m.id, m.status]));
-  return json({ statuses: Object.fromEntries(ids.map(id => [id, found.get(id) || 'gone'])) });
-}
-
 async function handleList(req) {
   const url = new URL(req.url);
-  if (url.searchParams.has('check')) return handleCheck(url.searchParams.get('check'));
   const status = url.searchParams.get('status') || 'approved';
   const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
 
@@ -239,8 +230,7 @@ async function handleSubmit(req, body) {
   await redis(cmds);
   await notifyOwner(m, root);
 
-  // 待审核的也返回给提交者本人，页面上只有本人能看到，并可以接着写
-  return json({ ok: true, status: m.status, item: publicView(m) });
+  return json({ ok: true, status: m.status, item: autoApprove ? publicView(m) : null });
 }
 
 async function handleAdmin(body) {
